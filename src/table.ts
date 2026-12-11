@@ -1,3 +1,4 @@
+import {modelPlayer} from './models.js'
 import {randomUUID} from 'node:crypto'
 import {WebSocket} from 'ws'
 import {Game, seats, tributeChoices, type Action} from './rules/game.js'
@@ -107,8 +108,14 @@ export class Table {
     ws.on('close',()=>this.clients[seat].delete(ws))
     void this.run(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(this.view(seat)))}).catch(()=>ws.terminate())
     ws.on('message',raw=>{ void this.run(async()=>{
+      const automated=['bot','model'].includes(String(this.options.seats[seat]))
+      if(automated && JSON.parse(raw.toString()).revision!==this.revision) return
       const action=parse(raw.toString())
       const code=action?await this.apply(seat,action,null):'badMessage'
+      if(code && this.options.seats[seat]==='model' && this.game.pending.includes(seat)) {
+        await this.expire(seat)
+        return
+      }
       if(code) ws.send(JSON.stringify({type:'error',code,message:{
         badMessage:'Invalid seat message.',notYourTurn:'Wait for your turn.',badCards:'Check the cards in your hand.',illegal:'Choose a legal play.'
       }[code]}))
@@ -148,7 +155,10 @@ export class Table {
     if(next) this.timer=setTimeout(()=>{void this.run(()=>version===this.revision?this.expire(next[0]):undefined).catch(console.error)},Math.max(0,next[1]-Date.now()))
   }
   private async expire(seat:number) {
-    if(this.game.phase==='play' && !this.game.top) {
+    if(this.game.phase==='play' && !this.game.top && this.options.seats[seat]==='model') {
+      const lowest=this.game.hands[seat].slice().sort((a,b)=>rankValue(a,this.game.handLevel!)-rankValue(b,this.game.handLevel!))[0]
+      await this.apply(seat,{type:'play',cards:[lowest]},{seat,action:'play'})
+    } else if(this.game.phase==='play' && !this.game.top) {
       await this.change(()=>{this.timeout={seat,action:'wait'}})
     } else {
       const action:Action=this.game.phase==='play'?{type:'pass'}:automatic(this.view(seat))
@@ -157,17 +167,23 @@ export class Table {
   }
   close() { this.closed=true; clearTimeout(this.timer); return this.queue }
 }
-export function connectBot(url:string,token:string,delay:number) {
+export function connectBot(url:string,token:string,delay:number,model?:string) {
   const ws=new WebSocket(url+'/ws?token='+token)
   let timer:NodeJS.Timeout
+  let request:AbortController|undefined
+  const choose=model?modelPlayer(model,automatic):async(state:State)=>automatic(state)
   ws.on('error',()=>{})
-  ws.on('close',()=>clearTimeout(timer))
+  ws.on('close',()=>{clearTimeout(timer);request?.abort()})
   ws.on('message',raw=>{
     const state=JSON.parse(raw.toString()) as State
     clearTimeout(timer)
+    request?.abort()
     if(state.type==='state' && state.pending.includes(state.seat)) {
-      timer=setTimeout(()=>{
-        if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(automatic(state)))
+      timer=setTimeout(async()=>{
+        const controller=new AbortController()
+        request=controller
+        const action=await choose(state,controller.signal).catch(()=>({type:'play',cards:[]}))
+        if(!controller.signal.aborted && ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({...action,revision:state.revision}))
       },delay)
     }
   })

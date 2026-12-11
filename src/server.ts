@@ -40,8 +40,10 @@ export async function listen(port:number,testMode:boolean) {
   let url:string
   function activate(t:Table) {
     t.publish()
+    if(t.game.phase==='matchOver'||(!t.manual&&t.game.phase==='waiting')) return
     t.options.seats.forEach((s,i)=>{
-      if(s==='bot') bots.add(connectBot(url.replace('http','ws'),t.tokens[i],t.options.botDelayMs??800))
+      if(s==='bot'||s==='model') bots.add(connectBot(url.replace('http','ws'),t.tokens[i],t.options.botDelayMs??800,
+        s==='model'?t.options.aiModel??process.env.AI_MODEL??'fake':undefined))
     })
   }
   async function create(options:Options,manual:boolean) {
@@ -75,7 +77,7 @@ export async function listen(port:number,testMode:boolean) {
           const p=await accounts.user(req.headers.authorization)
           const privateTable=path==='/api/tables'
           const t=await create({creator:p.id,seats:[{userId:p.id,name:p.name},...Array(3).fill(privateTable?'empty':'bot')]},false)
-          if(!privateTable) await t.start()
+          if(!privateTable) {await t.start();activate(t)}
           return json(201,{tableId:t.id,seat:0,seatToken:t.tokens[0]})
         }
         if(path.startsWith('/api/tables/')){
