@@ -226,10 +226,10 @@ export function Room({ t }: { t: Translate }) {
       ws.onclose = (e) => {
         if (closed) return
         setConnected(false)
-        if (e.code === 1008) setProblem('token')
+        if (e.code === 1008 || e.code === 4001) setProblem('token')
         else {
           retry = setTimeout(connect, retryDelay*(1+Math.random()))
-          retryDelay=Math.min(5000,retryDelay*2)
+          retryDelay=Math.min(1500,retryDelay*2)
         }
       }
     }

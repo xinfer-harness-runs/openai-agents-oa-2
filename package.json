@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && esbuild src/web/main.tsx --bundle --minify --sourcemap --outfile=dist/app.js && esbuild src/web/capture.ts --bundle --minify --outfile=dist/capture.js && esbuild src/server.ts --platform=node --format=esm --packages=external --bundle --outfile=dist/server.js && esbuild scripts/proxy.ts --platform=node --format=esm --bundle --outfile=dist/proxy.js",
     "start": "node dist/server.js",
     "test:unit": "tsx --test tests/unit/*.test.ts",
-    "test:all": "pnpm build && node scripts/test.mjs"
+    "test:all": "pnpm build && node scripts/test.mjs",
+    "start:cluster": "node scripts/cluster.mjs"
   },
   "dependencies": {
     "nodemailer": "^10.6.6",

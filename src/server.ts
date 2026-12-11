@@ -1,3 +1,5 @@
+import {Cluster} from './cluster.js'
+import {forwardHttp,forwardSocket} from './forward.js'
 import {hostname} from 'node:os'
 import {LoadMeter} from './load.js'
 import {createServer} from 'node:http'
@@ -28,13 +30,14 @@ export async function listen(port:number,testMode:boolean) {
   const db=new Database()
   await db.migrate()
   const accounts=new Accounts(db)
-  const store=new TableStore(db), bots=new Set<WebSocket>()
+  const cluster=new Cluster(db)
+  const store=new TableStore(db,cluster), bots=new Set<WebSocket>()
   const voice=new VoiceRelay()
   const lobby=new Lobby(accounts,store)
-  await store.restore()
   const meter=new LoadMeter()
   let load=meter.sample()
-  const sampling=setInterval(()=>{load=meter.sample()},1000)
+  let ready=false
+  let maintenance:Promise<void>|undefined
   let stopping=false
   const sockets=new WebSocketServer({noServer:true,maxPayload:16384})
   const lastPong=new WeakMap<WebSocket,number>()
@@ -55,9 +58,11 @@ export async function listen(port:number,testMode:boolean) {
   }
   async function create(options:Options,manual:boolean) {
     const t=store.table(options,manual)
-    await store.save(t)
-    store.index(t)
-    activate(t)
+    if(!manual && options.seats.includes('bot')) {
+      t.game.start()
+      t.revision++
+    }
+    if(await cluster.place(t)) await store.restore(activate,t.id)
     return t
   }
   const server=createServer(async(req,res)=>{
@@ -67,9 +72,18 @@ export async function listen(port:number,testMode:boolean) {
       res.end(JSON.stringify(data))
     }
     try {
-      if(stopping) return json(503,{ok:false})
-      if(path==='/health') return json(200,{ok:true,copy:process.env.COPY_NAME??hostname(),...load,tables:store.tables.size})
+      if(stopping || !ready || !cluster.active) return json(503,{ok:false})
+      if(path==='/health') return json(200,{ok:true,copy:cluster.name,...load,tables:store.tables.size})
       if(!testMode && path.startsWith('/test/')) return json(404,{})
+      const gamePath=path.match(/^\/(test|api)\/tables\/([^/]+)(?:\/|$)/)
+      if(gamePath) {
+        const route=await cluster.route(gamePath[2])
+        if(route && !route.owner) return json(503,{})
+        if(route && gamePath[1]==='test' && req.method==='GET' && path.endsWith('/'+gamePath[2]))
+          return json(200,{copy:route.name})
+        if(route && route.owner!==cluster.id) return forwardHttp(new URL('http://'+route.address),req,res)
+        if(route && !store.tables.has(route.id)) await store.restore(activate,route.id)
+      }
       if(req.method==='POST') {
         let raw=''
         for await(const chunk of req) {
@@ -84,7 +98,6 @@ export async function listen(port:number,testMode:boolean) {
           const p=await accounts.user(req.headers.authorization)
           const privateTable=path==='/api/tables'
           const t=await create({roomVoice:privateTable && body.roomVoice!==false,creator:p.id,seats:[{userId:p.id,name:p.name},...Array(3).fill(privateTable?'empty':'bot')]},false)
-          if(!privateTable) {await t.start();activate(t)}
           return json(201,{tableId:t.id,seat:0,seatToken:t.tokens[0]})
         }
         if(path.startsWith('/api/tables/')){
@@ -143,11 +156,22 @@ export async function listen(port:number,testMode:boolean) {
         }
       }
       json(404,{})
-    } catch(error) {json(error instanceof HttpError?error.status:400,{})}
+    } catch(error) {json(error instanceof HttpError?error.status:400,error instanceof HttpError && error.status===503?{error:'busy',message:'All servers are busy. Please try again shortly.'}:{})}
   })
-  server.on('upgrade',(req,socket,head)=>{
+  server.on('upgrade',async(req,socket,head)=>{
+    socket.on('error',()=>socket.destroy())
     const path=new URL(req.url??'/','http://localhost')
-    if(stopping || !['/ws','/voice'].includes(path.pathname)) return socket.destroy()
+    if(stopping || !ready || !cluster.active || !['/ws','/voice'].includes(path.pathname)) return socket.destroy()
+    const token=path.searchParams.get('token')??''
+    try {
+      if(!store.tokens.has(token)) {
+        const route=await cluster.route(token,true)
+        if(route && !route.owner) return socket.destroy()
+        if(route && route.owner!==cluster.id) return forwardSocket(new URL('http://'+route.address),req,socket,head)
+        if(route) await store.restore(activate,route.id)
+      }
+      if(stopping || !cluster.active) return socket.destroy()
+    } catch {return socket.destroy()}
     sockets.handleUpgrade(req,socket,head,ws=>{
       lastPong.set(ws,Date.now())
       ws.on('pong',()=>lastPong.set(ws,Date.now()))
@@ -162,12 +186,31 @@ export async function listen(port:number,testMode:boolean) {
   const address=server.address()
   if(!address || typeof address==='string') throw Error('Expected TCP listener')
   url='http://127.0.0.1:'+address.port
-  for(const t of store.tables.values()) activate(t)
+  const advertised=process.env.COPY_ADDRESS??hostname()+':'+address.port
+  await cluster.register(advertised,load)
+  await cluster.recover()
+  ready=true
+  await store.restore(activate)
+  const sampling=setInterval(()=>{
+    if(maintenance || stopping) return
+    load=meter.sample()
+    maintenance=cluster.tick(load).then(()=>store.restore(activate)).catch(error=>{
+      console.error(error)
+      if(!cluster.active) {
+        stopping=true
+        for(const ws of sockets.clients) ws.terminate()
+        // The supervisor restarts this process with a new ownership identity.
+        if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) process.exit(1)
+      }
+    }).finally(()=>{maintenance=undefined})
+  },750)
   return {url,drain:()=>{stopping=true},close:async()=>{
     stopping=true
     clearInterval(heartbeat)
     clearInterval(sampling)
+    await maintenance
     await store.close()
+    await cluster.leave()
     await db.end()
     for(const bot of bots) bot.terminate()
     for(const ws of sockets.clients) ws.terminate()

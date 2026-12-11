@@ -11,6 +11,13 @@ export class Database extends pg.Pool {
       await db.query('SELECT pg_advisory_xact_lock(17503812)')
       await db.query(`
         CREATE TABLE IF NOT EXISTS games(id uuid PRIMARY KEY, snapshot jsonb NOT NULL);
+        CREATE TABLE IF NOT EXISTS copies(
+          id uuid PRIMARY KEY, name text NOT NULL, address text NOT NULL UNIQUE,
+          alive_until timestamptz NOT NULL, cpu real NOT NULL, memory real NOT NULL
+        );
+        ALTER TABLE games ADD COLUMN IF NOT EXISTS owner uuid;
+        CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
+        CREATE INDEX IF NOT EXISTS games_tokens ON games USING gin ((snapshot->'tokens'));
         CREATE TABLE IF NOT EXISTS players (
           id uuid PRIMARY KEY, email text UNIQUE NOT NULL, name text NOT NULL,
           password text NOT NULL, rating integer NOT NULL DEFAULT 1500,

@@ -41,7 +41,7 @@ export class Table {
   tributeCompletedAt:number|null=null
   private queue:Promise<unknown>=Promise.resolve()
   private closed=false
-  constructor(readonly options:Options,readonly manual:boolean,private save:(t:Table)=>Promise<void>) {
+  constructor(readonly options:Options,readonly manual:boolean,private save:(t:Table)=>Promise<void>,private active=()=>true) {
     this.game=new Game(options.levels,options.levelTeam)
     this.nextDeck=options.deck
   }
@@ -62,7 +62,7 @@ export class Table {
   }
   run<T>(work:()=>T|Promise<T>):Promise<T> {
     const result=this.queue.then(()=>{
-      if(this.closed) throw Error('Table closed')
+      if(this.closed || !this.active()) throw Error('Table closed')
       return work()
     })
     this.queue=result.catch(()=>{})
@@ -105,10 +105,13 @@ export class Table {
       clockSeconds:this.options.clockSeconds??30,deadlines:Object.fromEntries(this.deadlines)}
   }
   attach(seat:number,ws:WebSocket) {
+    for(const previous of this.clients[seat]) previous.close(4001)
+    this.clients[seat].clear()
     this.clients[seat].add(ws)
     ws.on('close',()=>this.clients[seat].delete(ws))
     void this.run(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(this.view(seat)))}).catch(()=>ws.terminate())
     ws.on('message',raw=>{ void this.run(async()=>{
+      if(!this.clients[seat].has(ws)) return
       const automated=['bot','model'].includes(String(this.options.seats[seat]))
       if(automated && JSON.parse(raw.toString()).revision!==this.revision) return
       const action=parse(raw.toString())
@@ -138,7 +141,7 @@ export class Table {
   }
   publish() {
     clearTimeout(this.timer)
-    if(this.closed) return
+    if(this.closed || !this.active()) return
     const version=this.revision
     const delay=(this.options.clockSeconds??30)*1000
     for(const s of this.game.pending) if(!this.deadlines.has(s)) this.deadlines.set(s,Date.now()+delay)
