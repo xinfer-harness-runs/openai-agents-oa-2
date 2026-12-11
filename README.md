@@ -31,3 +31,9 @@ pnpm test:all
 ```
 
 The suite writes its line coverage to `coverage/coverage-summary.json`.
+
+## Run several copies
+
+Run `docker compose up` and open `http://localhost:8080`. For a cloud installation, follow [the deployment guide](DEPLOY.md).
+
+With the local Postgres and build from above, `PORT=8080 pnpm start:cluster` runs the proxy on port 8080 and two game copies on ports 8081 and 8082.
