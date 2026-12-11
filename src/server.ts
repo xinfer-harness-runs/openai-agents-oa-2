@@ -5,6 +5,9 @@ import {WebSocketServer,type WebSocket} from 'ws'
 import {deck,ranks} from './rules/cards.js'
 import {Table,connectBot,type Options} from './table.js'
 
+import {Database} from './database.js'
+import {Accounts,HttpError} from './accounts.js'
+
 interface Store {
   add(table:Table):void
   get(id:string):Table|undefined
@@ -33,6 +36,9 @@ function valid(o:Options) {
     (o.clockSeconds===undefined || Number.isFinite(o.clockSeconds) && o.clockSeconds>0)
 }
 export async function listen(port:number,testMode:boolean) {
+  const db=new Database()
+  await db.migrate()
+  const accounts=new Accounts(db)
   const store:Store=new MemoryStore(), bots=new Set<WebSocket>()
   const sockets=new WebSocketServer({noServer:true,maxPayload:16384})
   let url:string
@@ -60,6 +66,8 @@ export async function listen(port:number,testMode:boolean) {
           if(raw.length>16384) return json(413,{})
         }
         const body=JSON.parse(raw||'{}')
+        if(path==='/api/signup') return json(201,await accounts.signup(body))
+        if(path==='/api/signin') return json(200,await accounts.signin(body))
         if(path==='/api/guest') {
           const t=create({seats:['open','bot','bot','bot'],displayName:String(body.displayName??'').slice(0,80)},false)
           t.start()
@@ -84,6 +92,12 @@ export async function listen(port:number,testMode:boolean) {
         }
       }
       if(req.method==='GET') {
+        const user=path.match(/^\/api\/users\/([^/]+)$/)
+        if(user) {
+          await accounts.user(req.headers.authorization)
+          const p=(await db.query('SELECT id AS "userId",name AS "displayName",rating FROM players WHERE id::text=$1',[user[1]])).rows[0]
+          return json(p?200:404,p??{})
+        }
         const assets:Record<string,[string,string]>={
           '/app.js':['dist/app.js','text/javascript'],'/app.css':['dist/app.css','text/css']
         }
@@ -96,7 +110,7 @@ export async function listen(port:number,testMode:boolean) {
         }
       }
       json(404,{})
-    } catch {json(400,{})}
+    } catch(error) {json(error instanceof HttpError?error.status:400,{})}
   })
   server.on('upgrade',(req,socket,head)=>{
     const path=new URL(req.url??'/','http://localhost')
@@ -113,6 +127,7 @@ export async function listen(port:number,testMode:boolean) {
   url='http://127.0.0.1:'+address.port
   return {url,close:async()=>{
     store.close()
+    await db.end()
     for(const bot of bots) bot.terminate()
     for(const ws of sockets.clients) ws.terminate()
     sockets.close()

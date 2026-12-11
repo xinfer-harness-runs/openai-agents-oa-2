@@ -1,0 +1,36 @@
+import pg from 'pg'
+import type {PoolClient} from 'pg'
+
+export class Database extends pg.Pool {
+  constructor() {
+    if(!process.env.DATABASE_URL) throw Error('DATABASE_URL is required')
+    super({connectionString:process.env.DATABASE_URL,max:10})
+  }
+  async migrate() {
+    await this.transaction(async db=>{
+      await db.query('SELECT pg_advisory_xact_lock(17503812)')
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS players (
+          id uuid PRIMARY KEY, email text UNIQUE NOT NULL, name text NOT NULL,
+          password text NOT NULL, rating integer NOT NULL DEFAULT 1500,
+          confirmed boolean NOT NULL DEFAULT true
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+          token text PRIMARY KEY, player uuid NOT NULL REFERENCES players
+        );
+      `)
+    })
+  }
+  async transaction<T>(work:(db:PoolClient)=>Promise<T>):Promise<T> {
+    const db=await this.connect()
+    try {
+      await db.query('BEGIN')
+      const result=await work(db)
+      await db.query('COMMIT')
+      return result
+    } catch(error) {
+      await db.query('ROLLBACK')
+      throw error
+    } finally { db.release() }
+  }
+}
