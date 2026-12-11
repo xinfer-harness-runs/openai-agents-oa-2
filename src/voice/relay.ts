@@ -3,6 +3,7 @@ import type { Table } from '../table.js'
 import { packetBytes } from './format.js'
 
 export class VoiceRelay {
+  constructor(private active=()=>true) {}
   private rooms = new WeakMap<Table, Map<WebSocket, number>>()
 
   attach(table: Table, seat: number, socket: WebSocket) {
@@ -15,6 +16,7 @@ export class VoiceRelay {
     peers.set(socket, seat)
     socket.on('close', () => peers.delete(socket))
     socket.on('message', (data, binary) => {
+      if(!this.active()) return socket.terminate()
       if (!binary || !Buffer.isBuffer(data) || data.length !== packetBytes) {
         socket.close(1003, 'Invalid audio packet')
         return

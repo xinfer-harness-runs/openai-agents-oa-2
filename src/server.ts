@@ -1,6 +1,6 @@
 import {Cluster} from './cluster.js'
-import {forwardHttp,forwardSocket} from './forward.js'
-import {hostname} from 'node:os'
+import {forwardHttp,Tunnels} from './forward.js'
+import {networkInterfaces} from 'node:os'
 import {LoadMeter} from './load.js'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -32,7 +32,8 @@ export async function listen(port:number,testMode:boolean) {
   const accounts=new Accounts(db)
   const cluster=new Cluster(db)
   const store=new TableStore(db,cluster), bots=new Set<WebSocket>()
-  const voice=new VoiceRelay()
+  const voice=new VoiceRelay(()=>cluster.active)
+  const tunnels=new Tunnels()
   const lobby=new Lobby(accounts,store)
   const meter=new LoadMeter()
   let load=meter.sample()
@@ -167,7 +168,7 @@ export async function listen(port:number,testMode:boolean) {
       if(!store.tokens.has(token)) {
         const route=await cluster.route(token,true)
         if(route && !route.owner) return socket.destroy()
-        if(route && route.owner!==cluster.id) return forwardSocket(new URL('http://'+route.address),req,socket,head)
+        if(route && route.owner!==cluster.id) return tunnels.open(new URL('http://'+route.address),req,socket,head)
         if(route) await store.restore(activate,route.id)
       }
       if(stopping || !cluster.active) return socket.destroy()
@@ -186,7 +187,8 @@ export async function listen(port:number,testMode:boolean) {
   const address=server.address()
   if(!address || typeof address==='string') throw Error('Expected TCP listener')
   url='http://127.0.0.1:'+address.port
-  const advertised=process.env.COPY_ADDRESS??hostname()+':'+address.port
+  const ip=Object.values(networkInterfaces()).flat().find(i=>i?.family==='IPv4' && !i.internal)?.address??'127.0.0.1'
+  const advertised=process.env.COPY_ADDRESS??ip+':'+address.port
   await cluster.register(advertised,load)
   await cluster.recover()
   ready=true
@@ -194,7 +196,13 @@ export async function listen(port:number,testMode:boolean) {
   const sampling=setInterval(()=>{
     if(maintenance || stopping) return
     load=meter.sample()
-    maintenance=cluster.tick(load).then(()=>store.restore(activate)).catch(error=>{
+    maintenance=cluster.tick(load).then(async()=>{
+      if(tunnels.size) {
+        const peers=await db.query('SELECT address FROM copies WHERE alive_until>clock_timestamp()')
+        tunnels.retain(new Set(peers.rows.map(row=>row.address)))
+      }
+      await store.restore(activate)
+    }).catch(error=>{
       console.error(error)
       if(!cluster.active) {
         stopping=true
@@ -208,6 +216,7 @@ export async function listen(port:number,testMode:boolean) {
     stopping=true
     clearInterval(heartbeat)
     clearInterval(sampling)
+    tunnels.retain(new Set())
     await maintenance
     await store.close()
     await cluster.leave()

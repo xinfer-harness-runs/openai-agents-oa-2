@@ -1,9 +1,10 @@
 import {createServer} from 'node:http'
 import {resolve4} from 'node:dns/promises'
-import {forwardHttp,forwardSocket} from '../src/forward.js'
+import {forwardHttp,Tunnels} from '../src/forward.js'
 
 let healthy:{target:URL,copy:string}[]=[]
 let cursor=0
+const tunnels=new Tunnels()
 async function discover() {
   try {
     const hosts=process.env.BACKENDS?.split(',')??(await resolve4('server')).map(ip=>ip+':3000')
@@ -16,6 +17,7 @@ async function discover() {
     }))
     healthy=probes.filter(entry=>entry!==undefined)
   } catch {healthy=[]}
+  tunnels.retain(new Set(healthy.map(e=>e.target.host)))
   setTimeout(discover,500)
 }
 function pick(path:string) {
@@ -29,7 +31,7 @@ const proxy=createServer((req,res)=>{
 })
 proxy.on('upgrade',(req,socket,head)=>{
   const target=pick(req.url??'/')
-  if(target) forwardSocket(target,req,socket,head)
+  if(target) tunnels.open(target,req,socket,head)
   else socket.destroy()
 })
 await discover()

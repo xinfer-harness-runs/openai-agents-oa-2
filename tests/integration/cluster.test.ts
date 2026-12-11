@@ -7,7 +7,7 @@ import pg from 'pg'
 import {WebSocket} from 'ws'
 import {api} from '../api.js'
 
-test('two copies place tables, share play, replace seats and recover a killed owner', {timeout:35000},async t=>{
+async function launch(t:import('node:test').TestContext) {
   const db=new pg.Pool({connectionString:process.env.DATABASE_URL})
   const schema='cluster_'+process.pid
   await db.query('CREATE SCHEMA '+schema)
@@ -36,6 +36,11 @@ test('two copies place tables, share play, replace seats and recover a killed ow
   await until(async()=>(await Promise.all([0,1,2].map(n=>fetch(base(n)+'/health')))).every(r=>r.ok),9000)
   const names=await Promise.all([1,2].map(async n=>(await (await fetch(base(n)+'/health')).json()).copy))
   assert.notEqual(names[0],names[1])
+  const pidOf=(name:string)=>Number(log.match(new RegExp(name+' pid=(\\d+)'))?.[1])
+  return {db,schema,base,names,until,pidOf}
+}
+test('two copies share accounts, place tables, replace seats and fence a frozen owner', {timeout:35000},async t=>{
+  const {db,schema,base,names,until,pidOf}=await launch(t)
   const call=[api(base(1)),api(base(2))]
   async function account(n:number) {
     const email='player'+n+'@example.net',password='ample password'
@@ -92,10 +97,15 @@ test('two copies place tables, share play, replace seats and recover a killed ow
   const [accepted,observed]=await updates
   assert.equal(accepted.revision,observed.revision)
   assert.ok(Date.now()-at<1000)
-  const pid=Number(log.match(new RegExp(name+' pid=(\\d+)'))?.[1])
+  const pid=pidOf(name)
   assert.ok(pid)
-  process.kill(pid,'SIGKILL')
-  await until(async()=>await owner(a.tableId)===names[other-1],13000)
+  const tunnel=open(other,2)
+  await state(tunnel)
+  process.kill(pid,'SIGSTOP')
+  try {
+    await until(async()=>(await (await fetch(base(other)+'/test/tables/'+a.tableId)).json()).copy===names[other-1],13000)
+    await until(async()=>tunnel.readyState===WebSocket.CLOSED,1600)
+  } finally {process.kill(pid,'SIGCONT')}
   const resumed=open(other,0),after=await state(resumed)
   assert.deepEqual(after.hand,accepted.hand)
   assert.equal(after.revision,accepted.revision)
