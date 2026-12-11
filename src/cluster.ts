@@ -11,9 +11,10 @@ type Load={cpu:number,memory:number}
 export class Cluster {
   readonly id=randomUUID()
   readonly name=process.env.COPY_NAME??hostname()
+  private retired=false
   private until=0
   constructor(private db:Database) {}
-  get active(){return performance.now()<this.until}
+  get active(){return !this.retired && performance.now()<this.until}
   async register(address:string,load:Load) {
     const start=performance.now()
     await this.db.transaction(async db=>{
@@ -55,7 +56,10 @@ export class Cluster {
       LEFT JOIN copies c ON c.id=g.owner AND ${live} WHERE ${condition}`,[key])).rows[0]
   }
   async leave() {
-    this.until=0
-    await this.db.query('DELETE FROM copies WHERE id=$1',[this.id])
+    this.retired=true
+    await this.db.transaction(async db=>{
+      await db.query(allocationLock)
+      await db.query('DELETE FROM copies WHERE id=$1',[this.id])
+    })
   }
 }

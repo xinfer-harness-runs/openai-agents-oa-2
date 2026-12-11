@@ -9,7 +9,7 @@ export default defineConfig({
     viewport: { width: 1280, height: 720 },
   },
   webServer: {
-    command: 'node --import tsx src/server.ts',
+    command: 'pnpm start:cluster',
     url: 'http://127.0.0.1:3197/health',
     env: { TEST_MODE: '1', PORT: '3197' },
   },

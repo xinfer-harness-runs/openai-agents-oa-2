@@ -13,7 +13,7 @@ async function launch(t:import('node:test').TestContext) {
   await db.query('CREATE SCHEMA '+schema)
   const database=new URL(process.env.DATABASE_URL!)
   database.searchParams.set('options','-c search_path='+schema)
-  const port=30000+process.pid%10000
+  const port=12000+process.pid%6000
   const base=(n:number)=>'http://127.0.0.1:'+(port+n)
   const child=spawn('pnpm',['start:cluster'],{detached:true,env:{...process.env,DATABASE_URL:database.href,PORT:String(port),TEST_MODE:'1',EMAIL_PROVIDER:'test'}})
   let log=''
@@ -111,4 +111,75 @@ test('two copies share accounts, place tables, replace seats and fence a frozen 
   assert.equal(after.revision,accepted.revision)
   assert.ok(after.deadlines[1]-Date.now()>27000)
   resumed.close()
+})
+
+test('1,000 quiet seats stay connected and recover within 15 seconds after SIGKILL',{timeout:235000},async t=>{
+  const {base,names,pidOf,until}=await launch(t)
+  const call=api(base(0))
+  const rooms:{tableId:string,seatTokens:string[]}[]=[]
+  for(let batch=0;batch<25;batch++) {
+    rooms.push(...await Promise.all(Array.from({length:10},async()=>{
+      const made=await call('/test/tables',{seats:Array(4).fill('open'),firstLeader:0,clockSeconds:300})
+      assert.equal(made.status,201)
+      const room=await made.json()
+      assert.equal((await call('/test/tables/'+room.tableId+'/start',{})).status,200)
+      return room
+    })))
+  }
+  const clients=new Map<string,WebSocket>()
+  t.after(()=>{for(const ws of clients.values()) ws.terminate()})
+  async function connect(token:string) {
+    const ws=new WebSocket(base(0).replace('http','ws')+'/ws?token='+token)
+    clients.set(token,ws)
+    return new Promise<any>((resolve,reject)=>{
+      ws.once('error',reject)
+      ws.once('close',()=>reject(Error('disconnected')))
+      ws.once('message',raw=>resolve(JSON.parse(String(raw))))
+    })
+  }
+  const hands=new Map<string,string[]>()
+  for(const room of rooms) {
+    await Promise.all(room.seatTokens.map(async token=>hands.set(token,(await connect(token)).hand)))
+  }
+  const room=rooms[0]
+  const owner=(await (await call('/test/tables/'+room.tableId)).json()).copy
+  const health=await (await fetch(base(names.indexOf(owner)+1)+'/health')).json()
+  assert.ok(health.tables>=100)
+  await sleep(180100)
+  for(const ws of clients.values()) assert.equal(ws.readyState,WebSocket.OPEN)
+  const lead=room.seatTokens[0],ws=clients.get(lead)!
+  const replies=Promise.all(room.seatTokens.map(token=>once(clients.get(token)!,'message')))
+  const playAt=Date.now()
+  ws.send(JSON.stringify({type:'play',cards:[hands.get(lead)![0]]}))
+  const updated=await replies
+  assert.ok(Date.now()-playAt<1000)
+  hands.set(lead,JSON.parse(String(updated[0][0])).hand)
+  const lost=Date.now()
+  process.kill(pidOf(owner),'SIGKILL')
+  await until(async()=>(await (await fetch(base(names.indexOf(owner)===0?2:1)+'/test/tables/'+room.tableId)).json()).copy===names.find(name=>name!==owner),14000)
+  const restored=new Map<string,string[]>()
+  await until(async()=>{
+    const needed=[...clients].filter(([token,socket])=>socket.readyState!==WebSocket.OPEN && !restored.has(token))
+    for(let i=0;i<needed.length;i+=50) {
+      await Promise.all(needed.slice(i,i+50).map(async ([token])=>{
+        const state=await connect(token).catch(()=>null)
+        if(state) restored.set(token,state.hand)
+      }))
+    }
+    return restored.size>=400 && [...clients.values()].every(socket=>socket.readyState===WebSocket.OPEN)
+  },Math.max(1,15000-(Date.now()-lost)))
+  assert.ok(Date.now()-lost<15000)
+  for(const [token,hand] of restored) assert.deepEqual(hand,hands.get(token))
+})
+
+test('SIGTERM withdraws the draining copy before subsequent placement',async t=>{
+  const {base,names,pidOf,until}=await launch(t)
+  const pick=names[0]<names[1]?0:1
+  const live=base(2-pick)
+  process.kill(pidOf(names[pick]),'SIGTERM')
+  await until(async()=>(await fetch(base(pick+1)+'/health')).status===503,800)
+  const response=await api(live)('/test/tables',{seats:Array(4).fill('open')})
+  assert.equal(response.status,201)
+  const {tableId}=await response.json()
+  assert.equal((await (await fetch(live+'/test/tables/'+tableId)).json()).copy,names[1-pick])
 })

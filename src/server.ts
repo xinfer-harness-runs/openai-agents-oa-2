@@ -203,23 +203,28 @@ export async function listen(port:number,testMode:boolean) {
       }
       await store.restore(activate)
     }).catch(error=>{
+      if(stopping) return
       console.error(error)
       if(!cluster.active) {
         stopping=true
         for(const ws of sockets.clients) ws.terminate()
-        // The supervisor restarts this process with a new ownership identity.
+        // A retired identity must never serve its cached tables again.
         if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) process.exit(1)
       }
     }).finally(()=>{maintenance=undefined})
   },750)
-  return {url,drain:()=>{stopping=true},close:async()=>{
+  let leaving:Promise<void>|undefined
+  function drain(){
     stopping=true
+    return leaving??=cluster.leave()
+  }
+  return {url,drain,close:async()=>{
+    await drain()
     clearInterval(heartbeat)
     clearInterval(sampling)
     tunnels.retain(new Set())
     await maintenance
     await store.close()
-    await cluster.leave()
     await db.end()
     for(const bot of bots) bot.terminate()
     for(const ws of sockets.clients) ws.terminate()
@@ -230,7 +235,7 @@ export async function listen(port:number,testMode:boolean) {
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const app=await listen(Number(process.env.PORT??3000),process.env.TEST_MODE==='1')
   process.once('SIGTERM',()=>{
-    app.drain()
+    void app.drain().catch(console.error)
     setTimeout(()=>{void app.close()},1000)
     setTimeout(()=>process.exit(0),9000).unref()
   })
