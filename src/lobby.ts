@@ -24,7 +24,7 @@ export class Lobby {
     return t.run(async()=>{
       const seat=t.options.seats.findIndex(s=>typeof s==='object'&&s.userId===user)
       if(seat<0 && !await this.invited(id,user)) throw new HttpError(403)
-      return {creator:t.options.creator===user,seats:t.options.seats,seat,seatToken:t.tokens[seat],started:t.game.phase!=='waiting'}
+      return {roomVoice:t.options.roomVoice===true && !t.manual,creator:t.options.creator===user,seats:t.options.seats,seat,seatToken:t.tokens[seat],started:t.game.phase!=='waiting'}
     })
   }
   async match(id:string){

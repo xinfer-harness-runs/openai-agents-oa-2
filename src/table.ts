@@ -5,7 +5,7 @@ import {Game, seats, tributeChoices, type Action} from './rules/game.js'
 import {rankValue,hint} from './rules/cards.js'
 
 export type Seat='open'|'empty'|'bot'|'model'|{userId:string,name?:string}
-export type Options={seats:Seat[], creator?:string, aiModel?:string, levels?:string[], levelTeam?:number, deck?:string[], firstLeader?:number, clockSeconds?:number, botDelayMs?:number,displayName?:string}
+export type Options={seats:Seat[], roomVoice?:boolean, creator?:string, aiModel?:string, levels?:string[], levelTeam?:number, deck?:string[], firstLeader?:number, clockSeconds?:number, botDelayMs?:number,displayName?:string}
 type Timeout={seat:number,action:Action['type']|'wait'}
 export type State=ReturnType<Table['view']>
 export function automatic(state:State):Action {
@@ -101,6 +101,7 @@ export class Table {
       lastPlays:g.lastPlays,finished:g.finished,cardsLeft:g.hands.map(h=>h.length),winner:g.winner,
       lastFinished:g.lastFinished,tribute:g.tribute,timeout:this.timeout,reading:g.reading,offers:g.offers,
       played:g.played,displayName:typeof occupant==='object'?occupant.name:this.options.displayName,revision:this.revision,tributeCompletedAt:this.tributeCompletedAt,
+      ...(this.options.roomVoice && !this.manual ? {roomVoice:true} : {}),
       clockSeconds:this.options.clockSeconds??30,deadlines:Object.fromEntries(this.deadlines)}
   }
   attach(seat:number,ws:WebSocket) {

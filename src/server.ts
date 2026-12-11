@@ -10,6 +10,7 @@ import {HttpError} from './errors.js'
 import {Accounts} from './accounts.js'
 
 import {TableStore} from './store.js'
+import {VoiceRelay} from './voice/relay.js'
 import {Lobby} from './lobby.js'
 const sortedDeck=deck().sort().join(' ')
 const validDeck=(d:unknown)=>Array.isArray(d) && d.length===108 && d.slice().sort().join(' ')===sortedDeck
@@ -26,6 +27,7 @@ export async function listen(port:number,testMode:boolean) {
   await db.migrate()
   const accounts=new Accounts(db)
   const store=new TableStore(db), bots=new Set<WebSocket>()
+  const voice=new VoiceRelay()
   const lobby=new Lobby(accounts,store)
   await store.restore()
   let stopping=false
@@ -76,7 +78,7 @@ export async function listen(port:number,testMode:boolean) {
         if(path==='/api/guest'||path==='/api/tables') {
           const p=await accounts.user(req.headers.authorization)
           const privateTable=path==='/api/tables'
-          const t=await create({creator:p.id,seats:[{userId:p.id,name:p.name},...Array(3).fill(privateTable?'empty':'bot')]},false)
+          const t=await create({roomVoice:privateTable && body.roomVoice!==false,creator:p.id,seats:[{userId:p.id,name:p.name},...Array(3).fill(privateTable?'empty':'bot')]},false)
           if(!privateTable) {await t.start();activate(t)}
           return json(201,{tableId:t.id,seat:0,seatToken:t.tokens[0]})
         }
@@ -139,13 +141,14 @@ export async function listen(port:number,testMode:boolean) {
   })
   server.on('upgrade',(req,socket,head)=>{
     const path=new URL(req.url??'/','http://localhost')
-    if(stopping || path.pathname!=='/ws') return socket.destroy()
+    if(stopping || !['/ws','/voice'].includes(path.pathname)) return socket.destroy()
     sockets.handleUpgrade(req,socket,head,ws=>{
       lastPong.set(ws,Date.now())
       ws.on('pong',()=>lastPong.set(ws,Date.now()))
       ws.on('error',()=>ws.terminate())
       const entry=store.tokens.get(path.searchParams.get('token')??'')
-      if(entry) entry.table.attach(entry.seat,ws)
+      if(entry && path.pathname==='/voice') voice.attach(entry.table,entry.seat,ws)
+      else if(entry) entry.table.attach(entry.seat,ws)
       else ws.close(1008,'Unknown seat')
     })
   })
