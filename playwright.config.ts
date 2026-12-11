@@ -1,0 +1,15 @@
+import { defineConfig } from '@playwright/test'
+export default defineConfig({
+  testDir: 'tests/e2e',
+  timeout: 60000,
+  workers: 2,
+  use: {
+    baseURL: 'http://127.0.0.1:3197',
+    viewport: { width: 1280, height: 720 },
+  },
+  webServer: {
+    command: 'node --import tsx src/server.ts',
+    url: 'http://127.0.0.1:3197/health',
+    env: { TEST_MODE: '1', PORT: '3197' },
+  },
+})
