@@ -126,7 +126,7 @@ export async function listen(port:number,testMode:boolean) {
         const assets:Record<string,[string,string]>={
           '/app.js':['dist/app.js','text/javascript'],'/app.css':['dist/app.css','text/css']
         }
-        const asset=assets[path]??((path==='/'||path==='/about'||/^\/play\/[^/]+$/.test(path))?['src/web/index.html','text/html']:null)
+        const asset=assets[path]??((['/','/about','/signup','/signin','/forgot-password'].includes(path)||/^\/(play|tables)\/[^/]+$/.test(path))?['src/web/index.html','text/html']:null)
         if(asset) {
           const file=await readFile(asset[0])
           res.writeHead(200,{'content-type':asset[1]+'; charset=utf-8'})

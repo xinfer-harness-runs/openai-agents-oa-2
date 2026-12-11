@@ -1,28 +1,20 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Guide, type Translate } from './guide.js'
 import { Room } from './room.js'
+import {AccountPage,problem,request,type Config} from './account.js'
+import {Invitations,LobbyPage} from './lobby.js'
 import './style.css'
 
 function Home({ t }: { t: Translate }) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState(false)
-  async function start(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const displayName = new FormData(e.currentTarget).get('name')
+  const signed=!!localStorage.getItem('session')
+  const [busy,setBusy]=useState(false),[error,setError]=useState(0)
+  async function start(lobby:boolean){
     setBusy(true)
-    try {
-      const res = await fetch('/api/guest', {
-        method: 'POST',
-        body: JSON.stringify({ displayName }),
-      })
-      if (!res.ok) throw Error()
-      const table = await res.json()
-      location.assign('/play/' + table.tableId + '?token=' + table.seatToken)
-    } catch {
-      setBusy(false)
-      setError(true)
-    }
+    try{
+      const table=await request(lobby?'/api/tables':'/api/guest',{private:lobby})
+      location.assign(lobby?'/tables/'+table.tableId:'/play/'+table.tableId+'?token='+table.seatToken)
+    }catch(err){setError(Number(err)||500);setBusy(false)}
   }
   return (
     <main className="home">
@@ -38,29 +30,12 @@ function Home({ t }: { t: Translate }) {
               '四人两队的升级牌局。与三位机器人同桌，从2一路打到A。',
             )}
           </p>
-          <form onSubmit={start}>
-            <label>
-              {t('Display name', '昵称')}
-              <input
-                name="name"
-                maxLength={80}
-                autoComplete="nickname"
-                placeholder={t('Your name', '你的昵称')}
-              />
-            </label>
-            <button className="gold" disabled={busy}>
-              {t('Start a table with three bots', '和三个机器人开一桌')}{' '}
-              <span aria-hidden="true">↗</span>
-            </button>
-            {error && (
-              <p role="alert">
-                {t(
-                  'Could not start the table. Try again.',
-                  '开桌失败，请重试。',
-                )}
-              </p>
-            )}
-          </form>
+          <div className="home-actions">
+            {signed?<><button className="gold" disabled={busy} onClick={()=>start(false)}>{t('Start a table with three bots','和三个机器人开一桌')}</button>
+              <button className="secondary" disabled={busy} onClick={()=>start(true)}>{t('Create private table','创建私人牌桌')}</button></>:
+              <><a className="primary-link" href="/signin">{t('Sign in','登录')}</a><a href="/signup">{t('Sign up','注册')}</a></>}
+            {!!error&&<p role="alert">{problem(error,t)}</p>}
+          </div>
         </div>
         <div className="fan" aria-hidden="true">
           {['♠', '♥', '♣'].map((s, i) => (
@@ -76,6 +51,7 @@ function Home({ t }: { t: Translate }) {
           ))}
         </div>
       </div>
+      {signed&&<Invitations t={t}/>}
     </main>
   )
 }
@@ -86,6 +62,12 @@ function App() {
   document.documentElement.lang = zh ? 'zh-CN' : 'en'
   const t: Translate = (en, cn) => (zh ? cn : en)
   const path = location.pathname
+  const accountPage=['/signup','/signin','/forgot-password'].includes(path)
+  const lobbyPage=path.startsWith('/tables/')
+  const [config,setConfig]=useState<Config|null>(null)
+  useEffect(()=>{
+    if(accountPage||lobbyPage) void request('/api/config').then(setConfig)
+  },[accountPage,lobbyPage])
   return (
     <>
       <header>
@@ -104,7 +86,7 @@ function App() {
           </button>
         </nav>
       </header>
-      {path === '/about' ? (
+      {accountPage||lobbyPage ? config&&(accountPage?<AccountPage t={t} config={config}/>:<LobbyPage t={t} config={config}/>) : path === '/about' ? (
         <Guide t={t} />
       ) : path.startsWith('/play/') ? (
         <Room t={t} />

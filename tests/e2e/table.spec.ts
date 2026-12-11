@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures.js'
 import { deck } from '../../src/rules/cards.js'
 
-test('language follows the reader through the guide and into a guest table', async ({
+test('language follows the reader through the guide and into a signed-in table', async ({
   page,
 }) => {
   await page.goto('/')
@@ -21,7 +21,12 @@ test('language follows the reader through the guide and into a guest table', asy
   await page.getByRole('button', { name: 'English' }).click()
   await expect(page.getByRole('heading', { name: 'The rules' })).toBeVisible()
   await page.goto('/')
-  await page.getByRole('textbox', { name: 'Display name' }).fill('Mei')
+  const email=crypto.randomUUID()+'@example.org'
+  await page.request.post('/api/signup',{data:{email,password:'longpassword',displayName:'Mei'}})
+  await page.getByRole('link',{name:'Sign in',exact:true}).click()
+  await page.getByLabel('Email',{exact:true}).fill(email)
+  await page.getByLabel('Password',{exact:true}).fill('longpassword')
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
   await page
     .getByRole('button', { name: 'Start a table with three bots' })
     .click()

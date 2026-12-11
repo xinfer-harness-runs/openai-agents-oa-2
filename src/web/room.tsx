@@ -125,6 +125,8 @@ function warningText(w: Warning, s: State, t: Translate) {
         'Time is up: the table is waiting for ' + who + ' to lead.',
         '时间到，等待' + who + '领出。',
       )
+    case 'play':
+      return t('Time is up: '+who+' led the lowest card.', '时间到，'+who+'已领出最小的牌。')
     case 'pass':
       return t('Time is up: ' + who + ' passed.', '时间到，' + who + '已过。')
     case 'tribute':
