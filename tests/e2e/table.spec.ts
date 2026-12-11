@@ -124,3 +124,76 @@ test('expired leader deadline survives reload and notices reach the other seat',
   await expect(page.getByRole('timer', { name: 'time left' })).toHaveText('0')
   await expect(page.getByRole('alert')).toContainText('lead')
 })
+
+import { finishFirstHand, orderedDeal } from '../hand-fixture.js'
+
+test('both givers can select tribute concurrently and all seats see the exchange', async ({
+  page,
+  context,
+  request,
+  baseURL,
+}) => {
+  const { tableId, seatTokens } = await (
+    await request.post('/test/tables', {
+      data: { seats: Array(4).fill('open'), firstLeader: 0, deck: deck() },
+    })
+  ).json()
+  const endpoint = '/test/tables/' + tableId
+  await request.post(endpoint + '/start')
+  await finishFirstHand(baseURL!, seatTokens)
+  await request.post(endpoint + '/deck', {
+    data: { deck: orderedDeal([['9C'], ['SJ'], ['BJ', 'SJ'], ['BJ']]) },
+  })
+  await request.post(endpoint + '/start')
+  const pages = [
+    page,
+    ...(await Promise.all([1, 2, 3].map(() => context.newPage()))),
+  ]
+  await Promise.all(
+    pages.map((p, i) => p.goto('/play/' + tableId + '?token=' + seatTokens[i])),
+  )
+  const hand = (i: number) =>
+    pages[i].getByRole('region', { name: 'your hand' })
+  const play = (i: number) =>
+    pages[i].getByRole('button', { name: 'Play', exact: true }).click()
+  await expect(
+    hand(1).getByRole('button', { name: 'small joker' }),
+  ).toBeEnabled()
+  await expect(hand(3).getByRole('button', { name: 'big joker' })).toBeEnabled()
+  await hand(1).getByRole('button', { name: 'small joker' }).click()
+  await hand(3).getByRole('button', { name: 'big joker' }).click()
+  await play(3)
+  await expect(pages[1].getByRole('status', { name: 'tribute' })).toContainText(
+    'offered the big joker',
+  )
+  await expect(hand(1).getByRole('button', { pressed: true })).toHaveCount(1, {
+    timeout: 1500,
+  })
+  await play(1)
+  await expect(
+    hand(0).getByRole('button', { name: 'big joker' }),
+  ).toBeDisabled()
+  await hand(0).getByRole('button', { name: '9 of clubs' }).first().click()
+  await play(0)
+  await pages[2].getByRole('button', { name: 'Hint' }).click()
+  await play(2)
+  const status = pages[0].getByRole('status', { name: 'tribute' })
+  await expect(status).toContainText(
+    'Previous opponent gave you the big joker.',
+  )
+  await expect(status).toContainText('You returned the 9 of clubs.')
+  await expect(
+    pages[0].getByRole('region', { name: 'previous opponent' }),
+  ).toContainText('3rd')
+  await expect(
+    pages[0]
+      .getByRole('region', { name: 'you', exact: true })
+      .getByRole('img', { name: '9 of clubs' }),
+  ).toBeVisible()
+  await pages[3].getByRole('button', { name: 'Hint' }).click()
+  await play(3)
+  await expect(status).toContainText('big joker')
+  await expect(
+    pages[0].getByRole('region', { name: 'previous opponent' }),
+  ).not.toContainText('3rd')
+})

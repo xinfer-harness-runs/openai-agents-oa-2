@@ -165,6 +165,7 @@ export function Room({ t }: { t: Translate }) {
     let closed = false,
       retry: ReturnType<typeof setTimeout>,
       lastNotice = -1
+    let previous: State | undefined
     let reminder: ReturnType<typeof setInterval>
     function unlock() {
       audio.current ??= new AudioContext()
@@ -189,7 +190,14 @@ export function Room({ t }: { t: Translate }) {
         setState(state)
         setProblem('')
         setNow(Date.now())
-        setSelected([])
+        if (
+          previous?.phase !== state.phase ||
+          previous.pending.includes(state.seat) !==
+            state.pending.includes(state.seat) ||
+          previous.hand.join(' ') !== state.hand.join(' ')
+        )
+          setSelected([])
+        previous = state
         clearInterval(reminder)
         const event = state.timeout
         if (event && state.revision !== lastNotice) {
