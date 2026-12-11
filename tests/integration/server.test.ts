@@ -92,17 +92,21 @@ test('independent tables, deadlines, validation priority and reconnect', async (
   )
   assert.equal((await post('/test/tables/' + a.tableId + '/start')).status, 409)
 })
-test('production hides every test route and creates a playable guest table', async (t) => {
+test('production hides every test route and creates a playable signed-in three-bot table', async (t) => {
   const app = await listen(0, false)
   t.after(app.close)
   assert.equal(
     (await fetch(app.url + '/test/tables', { method: 'POST' })).status,
     404,
   )
+  const player={email:crypto.randomUUID()+'@example.org',password:'longpassword',displayName:'Lin'}
+  const credentials=(path:string)=>fetch(app.url+path,{method:'POST',body:JSON.stringify(player)})
+  await credentials('/api/signup')
+  const {token}=await (await credentials('/api/signin')).json()
   const table = await (
     await fetch(app.url + '/api/guest', {
       method: 'POST',
-      body: '{"displayName":"Lin"}',
+      headers:{authorization:"Bearer "+token},
     })
   ).json()
   const p = await client(app.url, table.seatToken)

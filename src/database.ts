@@ -16,6 +16,15 @@ export class Database extends pg.Pool {
           password text NOT NULL, rating integer NOT NULL DEFAULT 1500,
           confirmed boolean NOT NULL DEFAULT true
         );
+        CREATE TABLE IF NOT EXISTS invitations (
+          game uuid REFERENCES games, sender uuid REFERENCES players, recipient uuid REFERENCES players,
+          sent timestamptz DEFAULT clock_timestamp(), mailed boolean NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS invite_limit ON invitations(sender,sent) WHERE mailed;
+        CREATE TABLE IF NOT EXISTS rating_changes (
+          match uuid, player uuid REFERENCES players, before int NOT NULL, after int NOT NULL, PRIMARY KEY(match,player)
+        );
+        CREATE INDEX IF NOT EXISTS games_match ON games((snapshot->>'matchId'));
         CREATE TABLE IF NOT EXISTS codes (
           player uuid REFERENCES players, purpose text, code text NOT NULL, expires timestamptz NOT NULL,
           tries int NOT NULL DEFAULT 0, PRIMARY KEY(player,purpose)

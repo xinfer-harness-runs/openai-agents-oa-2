@@ -35,7 +35,7 @@ export async function finishFirstHand(base: string, tokens: string[]) {
             reject(Error(raw.toString()))
             return
           }
-          if (s.phase === 'handOver') {
+          if (s.phase === 'handOver' || s.phase === 'matchOver') {
             clearTimeout(timer)
             resolve()
             return

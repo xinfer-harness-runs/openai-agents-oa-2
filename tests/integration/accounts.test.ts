@@ -3,12 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { listen } from '../../src/server.js'
 
-export function api(url:string) {
-  return (path:string,body?:object,token?:string)=>fetch(url+path,{
-    method:body?'POST':'GET',body:body && JSON.stringify(body),
-    headers:token?{authorization:'Bearer '+token}:{}
-  })
-}
+import {api} from '../api.js'
 test('twenty concurrent accounts sign up and sign in within ten seconds per batch',async t=>{
   const app=await listen(0,true)
   t.after(app.close)

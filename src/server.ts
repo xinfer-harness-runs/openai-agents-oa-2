@@ -9,32 +9,12 @@ import {Database} from './database.js'
 import {HttpError} from './errors.js'
 import {Accounts} from './accounts.js'
 
-class TableStore {
-  tables=new Map<string,Table>()
-  tokens=new Map<string,{table:Table,seat:number}>()
-  constructor(private db:Database) {}
-  async save(t:Table) {
-    await this.db.query('INSERT INTO games VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',[t.id,t.snapshot()])
-  }
-  async restore() {
-    for(const {snapshot} of (await this.db.query('SELECT snapshot FROM games')).rows) {
-      const t=this.table(snapshot.options,snapshot.manual)
-      t.restore(snapshot)
-      if(t.timeout?.action==='wait') t.timeout=null
-      this.index(t)
-    }
-  }
-  table(options:Options,manual:boolean){return new Table(options,manual,t=>this.save(t))}
-  index(t:Table) {
-    this.tables.set(t.id,t)
-    t.tokens.forEach((token,seat)=>this.tokens.set(token,{table:t,seat}))
-  }
-  async close(){await Promise.all([...this.tables.values()].map(t=>t.close()))}
-}
+import {TableStore} from './store.js'
+import {Lobby} from './lobby.js'
 const sortedDeck=deck().sort().join(' ')
 const validDeck=(d:unknown)=>Array.isArray(d) && d.length===108 && d.slice().sort().join(' ')===sortedDeck
 function valid(o:Options) {
-  return Array.isArray(o.seats) && o.seats.length===4 && o.seats.every(s=>s==='bot'||s==='open') &&
+  return Array.isArray(o.seats) && o.seats.length===4 && o.seats.every(s=>s==='bot'||s==='open'||s==='model'||(s && typeof s==='object' && typeof s.userId==='string')) &&
     (!o.deck || validDeck(o.deck)) && (!o.levels || (o.levels.length===2 && o.levels.every(r=>ranks.includes(r)))) &&
     (o.firstLeader===undefined || [0,1,2,3].includes(o.firstLeader)) &&
     (o.levelTeam===undefined || [0,1].includes(o.levelTeam)) &&
@@ -46,6 +26,7 @@ export async function listen(port:number,testMode:boolean) {
   await db.migrate()
   const accounts=new Accounts(db)
   const store=new TableStore(db), bots=new Set<WebSocket>()
+  const lobby=new Lobby(accounts,store)
   await store.restore()
   let stopping=false
   const sockets=new WebSocketServer({noServer:true,maxPayload:16384})
@@ -90,15 +71,24 @@ export async function listen(port:number,testMode:boolean) {
         if(['/api/signup/confirm','/api/password/forgot','/api/password/reset'].includes(path)) return json(200,await accounts.emailAction(path,body))
         if(path==='/api/signup') return json(201,await accounts.signup(body))
         if(path==='/api/signin') return json(200,await accounts.signin(body))
-        if(path==='/api/guest') {
-          const t=await create({seats:['open','bot','bot','bot'],displayName:String(body.displayName??'').slice(0,80)},false)
-          await t.start()
-          return json(201,{tableId:t.id,seatToken:t.tokens[0]})
+        if(path==='/api/guest'||path==='/api/tables') {
+          const p=await accounts.user(req.headers.authorization)
+          const privateTable=path==='/api/tables'
+          const t=await create({creator:p.id,seats:[{userId:p.id,name:p.name},...Array(3).fill(privateTable?'empty':'bot')]},false)
+          if(!privateTable) await t.start()
+          return json(201,{tableId:t.id,seat:0,seatToken:t.tokens[0]})
+        }
+        if(path.startsWith('/api/tables/')){
+          const p=await accounts.user(req.headers.authorization)
+          const [,id,...rest]=path.slice(4).split('/').slice(1)
+          return json(200,await lobby.action(id,rest.join('/'),body,p,req.headers.host??'localhost',activate))
         }
         if(path==='/test/tables') {
           if(!valid(body)) return json(400,{})
+          const ids=body.seats.filter((s:unknown)=>typeof s==='object').map((s:{userId:string})=>s.userId)
+          if(ids.length && (await db.query('SELECT id FROM players WHERE id::text=ANY($1)',[ids])).rowCount!==ids.length) return json(400,{})
           const t=await create(body,true)
-          return json(201,{tableId:t.id,matchId:t.matchId,seatTokens:t.tokens.map((token,i)=>body.seats[i]==='bot'?null:token)})
+          return json(201,{tableId:t.id,matchId:t.matchId,seatTokens:t.tokens.map((token,i)=>['bot','model'].includes(body.seats[i])?null:token)})
         }
         const match=path.match(/^\/test\/tables\/([^/]+)\/(deck|start)$/)
         const t=match && store.tables.get(match[1])
@@ -118,6 +108,12 @@ export async function listen(port:number,testMode:boolean) {
         if(path==='/test/emails' && process.env.EMAIL_PROVIDER==='test') {
           const email=new URL(req.url!,'http://localhost').searchParams.get('to')
           return json(200,accounts.providers.mailbox.filter(m=>m.to===email))
+        }
+        if(path==='/api/invitations'||path.startsWith('/api/tables/')||path.startsWith('/api/matches/')) {
+          const p=await accounts.user(req.headers.authorization)
+          if(path==='/api/invitations') return json(200,await lobby.invitations(p.id))
+          const id=path.split('/')[3]
+          return json(200,path.startsWith('/api/matches/')?await lobby.match(id):await lobby.view(id,p.id))
         }
         const user=path.match(/^\/api\/users\/([^/]+)$/)
         if(user) {

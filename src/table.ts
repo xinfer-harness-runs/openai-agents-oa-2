@@ -3,7 +3,8 @@ import {WebSocket} from 'ws'
 import {Game, seats, tributeChoices, type Action} from './rules/game.js'
 import {rankValue,hint} from './rules/cards.js'
 
-export type Options={seats:('open'|'bot')[], levels?:string[], levelTeam?:number, deck?:string[], firstLeader?:number, clockSeconds?:number, botDelayMs?:number,displayName?:string}
+export type Seat='open'|'empty'|'bot'|'model'|{userId:string,name?:string}
+export type Options={seats:Seat[], creator?:string, aiModel?:string, levels?:string[], levelTeam?:number, deck?:string[], firstLeader?:number, clockSeconds?:number, botDelayMs?:number,displayName?:string}
 type Timeout={seat:number,action:Action['type']|'wait'}
 export type State=ReturnType<Table['view']>
 export function automatic(state:State):Action {
@@ -48,6 +49,7 @@ export class Table {
       game:this.game,nextDeck:this.nextDeck,revision:this.revision,timeout:this.timeout,tributeCompletedAt:this.tributeCompletedAt}
   }
   restore(s:ReturnType<Table['snapshot']>) {
+    Object.assign(this.options,s.options)
     this.id=s.id
     this.matchId=s.matchId
     this.tokens=s.tokens
@@ -79,21 +81,25 @@ export class Table {
     this.publish()
   }
   start() {
-    return this.run(()=>this.change(()=>{
+    return this.run(()=>this.deal())
+  }
+  deal() {
+    return this.change(()=>{
       const g=this.game
       g.start(this.nextDeck,g.phase==='waiting'?this.options.firstLeader:undefined)
       this.nextDeck=undefined
       this.timeout=null
       this.tributeCompletedAt=g.tribute?.refused?Date.now():null
-    }))
+    })
   }
   view(seat:number) {
     const g=this.game
+    const occupant=this.options.seats[seat]
     return {type:'state' as const,tableId:this.id,matchId:this.matchId,seat,hand:g.hands[seat],phase:g.phase,
       pending:g.pending,turn:g.turn,levels:g.levels,handLevel:g.handLevel,trick:{leader:g.leader,top:g.top},
       lastPlays:g.lastPlays,finished:g.finished,cardsLeft:g.hands.map(h=>h.length),winner:g.winner,
       lastFinished:g.lastFinished,tribute:g.tribute,timeout:this.timeout,reading:g.reading,offers:g.offers,
-      played:g.played,displayName:this.options.displayName,revision:this.revision,tributeCompletedAt:this.tributeCompletedAt,
+      played:g.played,displayName:typeof occupant==='object'?occupant.name:this.options.displayName,revision:this.revision,tributeCompletedAt:this.tributeCompletedAt,
       clockSeconds:this.options.clockSeconds??30,deadlines:Object.fromEntries(this.deadlines)}
   }
   attach(seat:number,ws:WebSocket) {
