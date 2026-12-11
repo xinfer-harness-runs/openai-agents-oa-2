@@ -4,3 +4,5 @@ Decisions made while building, newest last. For each: the date, the decision, an
 
 - 2026-12-11. Recognition and hints share rank and suit patterns so they agree on wild cards. When different ordinary combinations fit a lead, prefer the highest comparison rank and use pattern order for ties. Hints prefer long ordinary plays to conserve bombs.
 - 2026-12-11. A giver releases the selected card immediately. The engine keeps double tribute offers aside until it knows both destinations, so card counts and the giver’s displayed card can update before the second offer.
+- 2026-12-11. The in-memory store indexes random seat tokens separately from public table IDs. Built-in bots open loopback WebSockets and receive the same private views as people. Each pending seat has an absolute deadline, so a reconnect or another giver’s action preserves its remaining time.
+- 2026-12-11. State messages include the resolved top reading, deadlines, revision, unassigned tribute offers and exchange completion time. These extra fields let every browser render the same hint, clock and tribute history after reconnecting.
