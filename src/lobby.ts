@@ -81,7 +81,7 @@ export class Lobby {
       if(providers.email){
         const count=await db.query("SELECT count(*) FROM invitations WHERE mailed AND sender=$1 AND sent>now()-interval '60 minutes'",[p.id])
         if(Number(count.rows[0].count)>=16) throw new HttpError(429)
-        await providers.send({to:recipient.email,subject:'Guandan table invitation',text:p.name+' invited you to play Guandan. '+(process.env.PUBLIC_ORIGIN??'http://'+host)+'/tables/'+id})
+        await providers.send(db,{to:recipient.email,subject:'Guandan table invitation',text:p.name+' invited you to play Guandan. '+(process.env.PUBLIC_ORIGIN??'http://'+host)+'/tables/'+id})
       }
       await db.query('INSERT INTO invitations(game,sender,recipient,mailed) VALUES($1,$2,$3,$4)',[id,p.id,recipient.id,providers.email])
     })

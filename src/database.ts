@@ -32,6 +32,8 @@ export class Database extends pg.Pool {
           match uuid, player uuid REFERENCES players, before int NOT NULL, after int NOT NULL, PRIMARY KEY(match,player)
         );
         CREATE INDEX IF NOT EXISTS games_match ON games((snapshot->>'matchId'));
+        CREATE TABLE IF NOT EXISTS test_mail(id bigserial PRIMARY KEY, recipient text NOT NULL, subject text NOT NULL, body text NOT NULL);
+        CREATE INDEX IF NOT EXISTS test_mail_recipient ON test_mail(recipient,id);
         CREATE TABLE IF NOT EXISTS codes (
           player uuid REFERENCES players, purpose text, code text NOT NULL, expires timestamptz NOT NULL,
           tries int NOT NULL DEFAULT 0, PRIMARY KEY(player,purpose)

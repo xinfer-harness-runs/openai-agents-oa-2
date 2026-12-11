@@ -41,7 +41,7 @@ export class Accounts {
     const code=randomInt(1000000).toString().padStart(6,'0')
     await db.query(`INSERT INTO codes(player,purpose,code,expires) VALUES($1,$2,$3,now()+interval '10 minutes')
       ON CONFLICT(player,purpose) DO UPDATE SET code=excluded.code,expires=excluded.expires,tries=0`,[id,purpose,code])
-    await this.providers.send({to:email,subject:purpose==='signup'?'Confirm your Guandan account':'Reset your Guandan password',text:'Your verification code is '+code+'.'})
+    await this.providers.send(db,{to:email,subject:purpose==='signup'?'Confirm your Guandan account':'Reset your Guandan password',text:'Your verification code is '+code+'.'})
   }
   async emailAction(path:string,body:any) {
     if(!this.providers.email) throw new HttpError(404)

@@ -129,7 +129,7 @@ export async function listen(port:number,testMode:boolean) {
         if(path==='/api/config') return json(200,{email:accounts.providers.email,siteKey:accounts.providers.siteKey})
         if(path==='/test/emails' && process.env.EMAIL_PROVIDER==='test') {
           const email=new URL(req.url!,'http://localhost').searchParams.get('to')
-          return json(200,accounts.providers.mailbox.filter(m=>m.to===email))
+          return json(200,(await db.query('SELECT recipient AS "to",subject,body AS text FROM test_mail WHERE recipient=$1 ORDER BY id',[email])).rows)
         }
         if(path==='/api/invitations'||path.startsWith('/api/tables/')||path.startsWith('/api/matches/')) {
           const p=await accounts.user(req.headers.authorization)
