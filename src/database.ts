@@ -10,6 +10,7 @@ export class Database extends pg.Pool {
     await this.transaction(async db=>{
       await db.query('SELECT pg_advisory_xact_lock(17503812)')
       await db.query(`
+        CREATE TABLE IF NOT EXISTS games(id uuid PRIMARY KEY, snapshot jsonb NOT NULL);
         CREATE TABLE IF NOT EXISTS players (
           id uuid PRIMARY KEY, email text UNIQUE NOT NULL, name text NOT NULL,
           password text NOT NULL, rating integer NOT NULL DEFAULT 1500,

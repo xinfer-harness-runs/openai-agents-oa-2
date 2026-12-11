@@ -9,22 +9,27 @@ import {Database} from './database.js'
 import {HttpError} from './errors.js'
 import {Accounts} from './accounts.js'
 
-interface Store {
-  add(table:Table):void
-  get(id:string):Table|undefined
-  seat(token:string):{table:Table,seat:number}|undefined
-  close():void
-}
-class MemoryStore implements Store {
+class TableStore {
   tables=new Map<string,Table>()
   tokens=new Map<string,{table:Table,seat:number}>()
-  add(table:Table) {
-    this.tables.set(table.id,table)
-    table.tokens.forEach((token,seat)=>this.tokens.set(token,{table,seat}))
+  constructor(private db:Database) {}
+  async save(t:Table) {
+    await this.db.query('INSERT INTO games VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',[t.id,t.snapshot()])
   }
-  get(id:string){return this.tables.get(id)}
-  seat(token:string){return this.tokens.get(token)}
-  close(){for(const t of this.tables.values()) t.close()}
+  async restore() {
+    for(const {snapshot} of (await this.db.query('SELECT snapshot FROM games')).rows) {
+      const t=this.table(snapshot.options,snapshot.manual)
+      t.restore(snapshot)
+      if(t.timeout?.action==='wait') t.timeout=null
+      this.index(t)
+    }
+  }
+  table(options:Options,manual:boolean){return new Table(options,manual,t=>this.save(t))}
+  index(t:Table) {
+    this.tables.set(t.id,t)
+    t.tokens.forEach((token,seat)=>this.tokens.set(token,{table:t,seat}))
+  }
+  async close(){await Promise.all([...this.tables.values()].map(t=>t.close()))}
 }
 const sortedDeck=deck().sort().join(' ')
 const validDeck=(d:unknown)=>Array.isArray(d) && d.length===108 && d.slice().sort().join(' ')===sortedDeck
@@ -40,15 +45,29 @@ export async function listen(port:number,testMode:boolean) {
   const db=new Database()
   await db.migrate()
   const accounts=new Accounts(db)
-  const store:Store=new MemoryStore(), bots=new Set<WebSocket>()
+  const store=new TableStore(db), bots=new Set<WebSocket>()
+  await store.restore()
+  let stopping=false
   const sockets=new WebSocketServer({noServer:true,maxPayload:16384})
+  const lastPong=new WeakMap<WebSocket,number>()
+  const heartbeat=setInterval(()=>{
+    for(const ws of sockets.clients) {
+      if(Date.now()-(lastPong.get(ws)??0)>=60000) ws.terminate()
+      else ws.ping()
+    }
+  },20000)
   let url:string
-  function create(options:Options,manual:boolean) {
-    const t=new Table(options,manual)
-    store.add(t)
-    options.seats.forEach((s,i)=>{
-      if(s==='bot') bots.add(connectBot(url.replace('http','ws'),t.tokens[i],options.botDelayMs??800))
+  function activate(t:Table) {
+    t.publish()
+    t.options.seats.forEach((s,i)=>{
+      if(s==='bot') bots.add(connectBot(url.replace('http','ws'),t.tokens[i],t.options.botDelayMs??800))
     })
+  }
+  async function create(options:Options,manual:boolean) {
+    const t=store.table(options,manual)
+    await store.save(t)
+    store.index(t)
+    activate(t)
     return t
   }
   const server=createServer(async(req,res)=>{
@@ -58,6 +77,7 @@ export async function listen(port:number,testMode:boolean) {
       res.end(JSON.stringify(data))
     }
     try {
+      if(stopping) return json(503,{ok:false})
       if(path==='/health') return json(200,{ok:true})
       if(!testMode && path.startsWith('/test/')) return json(404,{})
       if(req.method==='POST') {
@@ -71,24 +91,24 @@ export async function listen(port:number,testMode:boolean) {
         if(path==='/api/signup') return json(201,await accounts.signup(body))
         if(path==='/api/signin') return json(200,await accounts.signin(body))
         if(path==='/api/guest') {
-          const t=create({seats:['open','bot','bot','bot'],displayName:String(body.displayName??'').slice(0,80)},false)
-          t.start()
+          const t=await create({seats:['open','bot','bot','bot'],displayName:String(body.displayName??'').slice(0,80)},false)
+          await t.start()
           return json(201,{tableId:t.id,seatToken:t.tokens[0]})
         }
         if(path==='/test/tables') {
           if(!valid(body)) return json(400,{})
-          const t=create(body,true)
+          const t=await create(body,true)
           return json(201,{tableId:t.id,matchId:t.matchId,seatTokens:t.tokens.map((token,i)=>body.seats[i]==='bot'?null:token)})
         }
         const match=path.match(/^\/test\/tables\/([^/]+)\/(deck|start)$/)
-        const t=match && store.get(match[1])
+        const t=match && store.tables.get(match[1])
         if(t && match) {
           if(match[2]==='deck') {
             if(!validDeck(body.deck)) return json(400,{})
-            t.nextDeck=body.deck
+            await t.run(()=>t.change(()=>{t.nextDeck=body.deck}))
           } else {
             if(t.game.phase!=='waiting' && t.game.phase!=='handOver') return json(409,{})
-            t.start()
+            await t.start()
           }
           return json(200,{})
         }
@@ -121,9 +141,12 @@ export async function listen(port:number,testMode:boolean) {
   })
   server.on('upgrade',(req,socket,head)=>{
     const path=new URL(req.url??'/','http://localhost')
-    if(path.pathname!=='/ws') return socket.destroy()
+    if(stopping || path.pathname!=='/ws') return socket.destroy()
     sockets.handleUpgrade(req,socket,head,ws=>{
-      const entry=store.seat(path.searchParams.get('token')??'')
+      lastPong.set(ws,Date.now())
+      ws.on('pong',()=>lastPong.set(ws,Date.now()))
+      ws.on('error',()=>ws.terminate())
+      const entry=store.tokens.get(path.searchParams.get('token')??'')
       if(entry) entry.table.attach(entry.seat,ws)
       else ws.close(1008,'Unknown seat')
     })
@@ -132,8 +155,11 @@ export async function listen(port:number,testMode:boolean) {
   const address=server.address()
   if(!address || typeof address==='string') throw Error('Expected TCP listener')
   url='http://127.0.0.1:'+address.port
-  return {url,close:async()=>{
-    store.close()
+  for(const t of store.tables.values()) activate(t)
+  return {url,drain:()=>{stopping=true},close:async()=>{
+    stopping=true
+    clearInterval(heartbeat)
+    await store.close()
     await db.end()
     for(const bot of bots) bot.terminate()
     for(const ws of sockets.clients) ws.terminate()
@@ -142,5 +168,10 @@ export async function listen(port:number,testMode:boolean) {
   }}
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  await listen(Number(process.env.PORT??3000),process.env.TEST_MODE==='1')
+  const app=await listen(Number(process.env.PORT??3000),process.env.TEST_MODE==='1')
+  process.once('SIGTERM',()=>{
+    app.drain()
+    setTimeout(()=>{void app.close()},1000)
+    setTimeout(()=>process.exit(0),9000).unref()
+  })
 }

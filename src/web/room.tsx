@@ -173,6 +173,7 @@ export function Room({ t }: { t: Translate }) {
     }
     window.addEventListener('pointerdown', unlock)
     window.addEventListener('keydown', unlock)
+    let retryDelay=250
     function connect() {
       const url = new URL('/ws', location.href)
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -186,6 +187,7 @@ export function Room({ t }: { t: Translate }) {
           return
         }
         const state = message as State
+        retryDelay=250
         setConnected(true)
         setState(state)
         setProblem('')
@@ -221,7 +223,10 @@ export function Room({ t }: { t: Translate }) {
         if (closed) return
         setConnected(false)
         if (e.code === 1008) setProblem('token')
-        else retry = setTimeout(connect, 500)
+        else {
+          retry = setTimeout(connect, retryDelay*(1+Math.random()))
+          retryDelay=Math.min(5000,retryDelay*2)
+        }
       }
     }
     connect()

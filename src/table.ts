@@ -37,17 +37,55 @@ export class Table {
   private timer?:NodeJS.Timeout
   revision=0
   tributeCompletedAt:number|null=null
-  constructor(readonly options:Options,readonly manual:boolean) {
+  private queue:Promise<unknown>=Promise.resolve()
+  private closed=false
+  constructor(readonly options:Options,readonly manual:boolean,private save:(t:Table)=>Promise<void>) {
     this.game=new Game(options.levels,options.levelTeam)
     this.nextDeck=options.deck
   }
+  snapshot() {
+    return {id:this.id,matchId:this.matchId,tokens:this.tokens,options:this.options,manual:this.manual,
+      game:this.game,nextDeck:this.nextDeck,revision:this.revision,timeout:this.timeout,tributeCompletedAt:this.tributeCompletedAt}
+  }
+  restore(s:ReturnType<Table['snapshot']>) {
+    this.id=s.id
+    this.matchId=s.matchId
+    this.tokens=s.tokens
+    Object.assign(this.game,s.game)
+    this.nextDeck=s.nextDeck
+    this.revision=s.revision
+    this.timeout=s.timeout
+    this.tributeCompletedAt=s.tributeCompletedAt
+  }
+  run<T>(work:()=>T|Promise<T>):Promise<T> {
+    const result=this.queue.then(()=>{
+      if(this.closed) throw Error('Table closed')
+      return work()
+    })
+    this.queue=result.catch(()=>{})
+    return result
+  }
+  async change(edit:()=>void) {
+    const before=structuredClone(this.snapshot()),deadlines=new Map(this.deadlines)
+    try {
+      edit()
+      this.revision++
+      await this.save(this)
+    } catch(error) {
+      this.restore(before)
+      this.deadlines=deadlines
+      throw error
+    }
+    this.publish()
+  }
   start() {
-    const g=this.game
-    g.start(this.nextDeck,g.phase==='waiting'?this.options.firstLeader:undefined)
-    this.nextDeck=undefined
-    this.timeout=null
-    this.tributeCompletedAt=g.tribute?.refused?Date.now():null
-    this.changed()
+    return this.run(()=>this.change(()=>{
+      const g=this.game
+      g.start(this.nextDeck,g.phase==='waiting'?this.options.firstLeader:undefined)
+      this.nextDeck=undefined
+      this.timeout=null
+      this.tributeCompletedAt=g.tribute?.refused?Date.now():null
+    }))
   }
   view(seat:number) {
     const g=this.game
@@ -61,53 +99,57 @@ export class Table {
   attach(seat:number,ws:WebSocket) {
     this.clients[seat].add(ws)
     ws.on('close',()=>this.clients[seat].delete(ws))
-    ws.send(JSON.stringify(this.view(seat)))
-    ws.on('message',raw=>{
+    void this.run(()=>{if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify(this.view(seat)))}).catch(()=>ws.terminate())
+    ws.on('message',raw=>{ void this.run(async()=>{
       const action=parse(raw.toString())
-      const code=action?this.apply(seat,action,null):'badMessage'
+      const code=action?await this.apply(seat,action,null):'badMessage'
       if(code) ws.send(JSON.stringify({type:'error',code,message:{
         badMessage:'Invalid seat message.',notYourTurn:'Wait for your turn.',badCards:'Check the cards in your hand.',illegal:'Choose a legal play.'
       }[code]}))
-    })
+    }).catch(()=>ws.terminate()) })
   }
-  private apply(seat:number,action:Action,timeout:Timeout|null) {
+  private async apply(seat:number,action:Action,timeout:Timeout|null) {
     const before=this.game.phase
-    const error=this.game.act(seat,action)
+    const copy=Object.assign(new Game(),structuredClone(this.game))
+    const error=copy.act(seat,action)
     if(error) return error
-    this.deadlines.delete(seat)
-    if(before!==this.game.phase) this.deadlines.clear()
-    if(before==='returnTribute' && this.game.phase==='play') this.tributeCompletedAt=Date.now()
-    this.timeout=timeout
-    this.changed()
+    await this.change(()=>{
+      this.game=copy
+      this.deadlines.delete(seat)
+      if(before!==this.game.phase) this.deadlines.clear()
+      if(before==='returnTribute' && this.game.phase==='play') this.tributeCompletedAt=Date.now()
+      this.timeout=timeout
+    })
     return null
   }
-  private changed() {
+  publish() {
     clearTimeout(this.timer)
-    this.revision++
+    if(this.closed) return
+    const version=this.revision
     const delay=(this.options.clockSeconds??30)*1000
     for(const s of this.game.pending) if(!this.deadlines.has(s)) this.deadlines.set(s,Date.now()+delay)
     for(const s of seats) {
       const text=JSON.stringify(this.view(s))
-      for(const ws of this.clients[s]) if(ws.readyState===WebSocket.OPEN) ws.send(text)
+      for(const ws of this.clients[s]) if(ws.bufferedAmount>256*1024) ws.terminate()
+      else if(ws.readyState===WebSocket.OPEN) ws.send(text)
     }
     if(this.game.phase==='handOver' && !this.manual) {
-      this.timer=setTimeout(()=>this.start(),5000)
+      this.timer=setTimeout(()=>{void this.start().catch(console.error)},5000)
       return
     }
     const next=Array.from(this.deadlines).filter(([s])=>this.game.pending.includes(s) && !(this.timeout?.action==='wait' && this.timeout.seat===s))
       .sort((a,b)=>a[1]-b[1])[0]
-    if(next) this.timer=setTimeout(()=>this.expire(next[0]),Math.max(0,next[1]-Date.now()))
+    if(next) this.timer=setTimeout(()=>{void this.run(()=>version===this.revision?this.expire(next[0]):undefined).catch(console.error)},Math.max(0,next[1]-Date.now()))
   }
-  private expire(seat:number) {
+  private async expire(seat:number) {
     if(this.game.phase==='play' && !this.game.top) {
-      this.timeout={seat,action:'wait'}
-      this.changed()
+      await this.change(()=>{this.timeout={seat,action:'wait'}})
     } else {
       const action:Action=this.game.phase==='play'?{type:'pass'}:automatic(this.view(seat))
-      this.apply(seat,action,{seat,action:action.type})
+      await this.apply(seat,action,{seat,action:action.type})
     }
   }
-  close() { clearTimeout(this.timer) }
+  close() { this.closed=true; clearTimeout(this.timer); return this.queue }
 }
 export function connectBot(url:string,token:string,delay:number) {
   const ws=new WebSocket(url+'/ws?token='+token)
