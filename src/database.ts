@@ -15,6 +15,10 @@ export class Database extends pg.Pool {
           password text NOT NULL, rating integer NOT NULL DEFAULT 1500,
           confirmed boolean NOT NULL DEFAULT true
         );
+        CREATE TABLE IF NOT EXISTS codes (
+          player uuid REFERENCES players, purpose text, code text NOT NULL, expires timestamptz NOT NULL,
+          tries int NOT NULL DEFAULT 0, PRIMARY KEY(player,purpose)
+        );
         CREATE TABLE IF NOT EXISTS sessions (
           token text PRIMARY KEY, player uuid NOT NULL REFERENCES players
         );

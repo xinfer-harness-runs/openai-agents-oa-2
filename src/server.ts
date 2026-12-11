@@ -6,7 +6,8 @@ import {deck,ranks} from './rules/cards.js'
 import {Table,connectBot,type Options} from './table.js'
 
 import {Database} from './database.js'
-import {Accounts,HttpError} from './accounts.js'
+import {HttpError} from './errors.js'
+import {Accounts} from './accounts.js'
 
 interface Store {
   add(table:Table):void
@@ -66,6 +67,7 @@ export async function listen(port:number,testMode:boolean) {
           if(raw.length>16384) return json(413,{})
         }
         const body=JSON.parse(raw||'{}')
+        if(['/api/signup/confirm','/api/password/forgot','/api/password/reset'].includes(path)) return json(200,await accounts.emailAction(path,body))
         if(path==='/api/signup') return json(201,await accounts.signup(body))
         if(path==='/api/signin') return json(200,await accounts.signin(body))
         if(path==='/api/guest') {
@@ -92,6 +94,11 @@ export async function listen(port:number,testMode:boolean) {
         }
       }
       if(req.method==='GET') {
+        if(path==='/api/config') return json(200,{email:accounts.providers.email,siteKey:accounts.providers.siteKey})
+        if(path==='/test/emails' && process.env.EMAIL_PROVIDER==='test') {
+          const email=new URL(req.url!,'http://localhost').searchParams.get('to')
+          return json(200,accounts.providers.mailbox.filter(m=>m.to===email))
+        }
         const user=path.match(/^\/api\/users\/([^/]+)$/)
         if(user) {
           await accounts.user(req.headers.authorization)
