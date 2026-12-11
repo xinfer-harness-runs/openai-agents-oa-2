@@ -4,17 +4,21 @@ import { Guide, type Translate } from './guide.js'
 import { Room } from './room.js'
 import {AccountPage,problem,request,type Config} from './account.js'
 import {Invitations,LobbyPage} from './lobby.js'
+import {prepareVoice,leaveVoice,MicrophoneError,microphoneMessage} from './voice.js'
+import {enterTable} from './navigation.js'
 import './style.css'
 
 function Home({ t }: { t: Translate }) {
   const signed=!!localStorage.getItem('session')
   const [busy,setBusy]=useState(false),[error,setError]=useState(0)
+  const [voice,setVoice]=useState(true)
   async function start(lobby:boolean){
-    setBusy(true)
+    setBusy(true);setError(0)
     try{
-      const table=await request(lobby?'/api/tables':'/api/guest',{private:lobby})
-      location.assign(lobby?'/tables/'+table.tableId:'/play/'+table.tableId+'?token='+table.seatToken)
-    }catch(err){setError(Number(err)||500);setBusy(false)}
+      if(lobby && voice) await prepareVoice()
+      const table=await request(lobby?'/api/tables':'/api/guest',{private:lobby,roomVoice:lobby && voice})
+      enterTable(lobby?'/tables/'+table.tableId:'/play/'+table.tableId+'?token='+table.seatToken)
+    }catch(err){leaveVoice();setError(err instanceof MicrophoneError ? -1 : Number(err)||500);setBusy(false)}
   }
   return (
     <main className="home">
@@ -32,9 +36,10 @@ function Home({ t }: { t: Translate }) {
           </p>
           <div className="home-actions">
             {signed?<><button className="gold" disabled={busy} onClick={()=>start(false)}>{t('Start a table with three bots','和三个机器人开一桌')}</button>
+              <label className="voice-choice"><input type="checkbox" disabled={busy} checked={voice} onChange={e=>setVoice(e.target.checked)}/>{t('Room voice','房间语音')}</label>
               <button className="secondary" disabled={busy} onClick={()=>start(true)}>{t('Create private table','创建私人牌桌')}</button></>:
               <><a className="primary-link" href="/signin">{t('Sign in','登录')}</a><a href="/signup">{t('Sign up','注册')}</a></>}
-            {!!error&&<p role="alert">{problem(error,t)}</p>}
+            {!!error&&<p role="alert">{error===-1?microphoneMessage(t):problem(error,t)}</p>}
           </div>
         </div>
         <div className="fan" aria-hidden="true">
@@ -61,7 +66,12 @@ function App() {
   )
   document.documentElement.lang = zh ? 'zh-CN' : 'en'
   const t: Translate = (en, cn) => (zh ? cn : en)
-  const path = location.pathname
+  const [path,setPath] = useState(location.pathname)
+  useEffect(()=>{
+    const changed = () => setPath(location.pathname)
+    window.addEventListener('table-route',changed)
+    return ()=>window.removeEventListener('table-route',changed)
+  },[])
   const accountPage=['/signup','/signin','/forgot-password'].includes(path)
   const lobbyPage=path.startsWith('/tables/')
   const [config,setConfig]=useState<Config|null>(null)

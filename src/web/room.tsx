@@ -4,6 +4,8 @@ import { rank, rankValue, hint } from '../rules/cards.js'
 import { tributeChoices, type Action } from '../rules/game.js'
 import type { Translate } from './guide.js'
 
+import {VoiceControls} from './voice.js'
+
 const symbols: Record<string, string> = { H: '♥', D: '♦', C: '♣', S: '♠' }
 const suits: Record<string, [string, string]> = {
   H: ['hearts', '红桃'],
@@ -448,6 +450,7 @@ export function Room({ t }: { t: Translate }) {
           ))}
         </div>
       </section>
+      {s.roomVoice && <VoiceControls token={new URLSearchParams(location.search).get('token')!} t={t}/>}
       {s.tribute &&
         (!s.tributeCompletedAt ||
           now - s.tributeCompletedAt <= 31000 ||

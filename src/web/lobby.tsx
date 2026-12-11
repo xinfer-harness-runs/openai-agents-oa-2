@@ -3,6 +3,9 @@ import type {Seat} from '../table.js'
 import type {Translate} from './guide.js'
 import {Challenge,problem,request,type Config} from './account.js'
 
+import {prepareVoice,leaveVoice,MicrophoneError,microphoneMessage,VoiceControls} from './voice.js'
+import {enterTable} from './navigation.js'
+
 export function Invitations({t}:{t:Translate}){
   const [items,setItems]=useState<{tableId:string,creatorName:string}[]>([])
   useEffect(()=>{
@@ -17,7 +20,7 @@ export function Invitations({t}:{t:Translate}){
     {!items.length&&<li role="presentation">{t('No invitations yet.','暂无邀请。')}</li>}</ul>
   </section>
 }
-type Lobby={seats:Seat[],creator:boolean,seat:number,seatToken?:string,started:boolean}
+type Lobby={roomVoice:boolean,seats:Seat[],creator:boolean,seat:number,seatToken?:string,started:boolean}
 export function LobbyPage({t,config}:{t:Translate,config:Config}){
   const path='/api'+location.pathname
   const [table,setTable]=useState<Lobby|null>(null),[email,setEmail]=useState(''),[busy,setBusy]=useState(false)
@@ -36,7 +39,7 @@ export function LobbyPage({t,config}:{t:Translate,config:Config}){
         const info:Lobby=await request(path)
         if(!live)return
         setTable(info)
-        if(info.started&&info.seatToken) location.replace(location.pathname.replace('/tables/','/play/')+'?token='+info.seatToken)
+        if(info.started&&info.seatToken) enterTable(location.pathname.replace('/tables/','/play/')+'?token='+info.seatToken,true)
       }catch(err){if(live)setError(Number(err)||500)}
     }
     void poll()
@@ -46,10 +49,11 @@ export function LobbyPage({t,config}:{t:Translate,config:Config}){
   async function act(action:string,body={}){
     setBusy(true);setError(0);setInvited(false)
     try{
+      if(action==='join' && table?.roomVoice) await prepareVoice()
       await request(path+'/'+action,body)
       setTable(await request(path))
       if(action==='invite'){setInvited(true);setEmail('')}
-    } catch(err){setError(Number(err)||500)}
+    } catch(err){if(action==='join')leaveVoice();setError(err instanceof MicrophoneError ? -1 : Number(err)||500)}
     finally{setBusy(false);if(action==='invite')setAttempt(n=>n+1)}
   }
   const empty=table?.seats.indexOf('empty')??-1
@@ -60,6 +64,7 @@ export function LobbyPage({t,config}:{t:Translate,config:Config}){
         <span className="seat-number">{t('Seat ','座位 ')}{i+1}</span>
         <strong>{typeof s==='object'?s.name:s==='bot'?t('bot','机器人'):s==='model'?t('AI player','AI玩家'):t('empty','空位')}</strong>
       </li>)}</ol>
+      {table.roomVoice && table.seatToken && <VoiceControls token={table.seatToken} t={t}/>}
       {table.creator?<><form onSubmit={e=>{e.preventDefault();void act('invite',{email,turnstileToken:token})}}>
         <label>{t('Invite by email','邮箱邀请')}<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
         {challenge&&<Challenge key={attempt} siteKey={challenge} language={document.documentElement.lang} onToken={setToken}/>}
@@ -71,6 +76,6 @@ export function LobbyPage({t,config}:{t:Translate,config:Config}){
       <button className="gold" disabled={busy||empty>=0} onClick={()=>act('start')}>{t('Start match','开始比赛')}</button></>:
       table.seat<0?<button className="gold" disabled={busy} onClick={()=>act('join')}>{t('Join','加入')}</button>:<p>{t('Waiting for the host to start the match.','等待桌主开始比赛。')}</p>}
     </>}
-    {!!error&&<p role="alert">{problem(error,t)}</p>}
+    {!!error&&<p role="alert">{error===-1?microphoneMessage(t):problem(error,t)}</p>}
   </section></main>
 }

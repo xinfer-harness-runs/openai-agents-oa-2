@@ -126,6 +126,7 @@ export async function listen(port:number,testMode:boolean) {
           return json(p?200:404,p??{})
         }
         const assets:Record<string,[string,string]>={
+          '/capture.js':['dist/capture.js','text/javascript'],
           '/app.js':['dist/app.js','text/javascript'],'/app.css':['dist/app.css','text/css']
         }
         const asset=assets[path]??((['/','/about','/signup','/signin','/forgot-password'].includes(path)||/^\/(play|tables)\/[^/]+$/.test(path))?['src/web/index.html','text/html']:null)

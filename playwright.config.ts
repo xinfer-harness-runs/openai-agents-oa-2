@@ -4,6 +4,7 @@ export default defineConfig({
   timeout: 60000,
   workers: 2,
   use: {
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
     baseURL: 'http://127.0.0.1:3197',
     viewport: { width: 1280, height: 720 },
   },
