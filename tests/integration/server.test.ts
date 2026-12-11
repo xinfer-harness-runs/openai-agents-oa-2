@@ -36,9 +36,9 @@ test('independent tables, deadlines, validation priority and reconnect', async (
   t.after(app.close)
   const post = async (path: string, body = {}) =>
     fetch(app.url + path, { method: 'POST', body: JSON.stringify(body) })
-  assert.deepEqual(await (await fetch(app.url + '/health')).json(), {
-    ok: true,
-  })
+  const health = await (await fetch(app.url + '/health')).json()
+  assert.equal(health.ok,true)
+  assert.ok(health.copy && health.cpu>=0 && health.memory>=0 && Number.isInteger(health.tables))
   const create = async () =>
     (
       await post('/test/tables', {

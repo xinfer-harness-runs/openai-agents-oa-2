@@ -1,3 +1,5 @@
+import {hostname} from 'node:os'
+import {LoadMeter} from './load.js'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
@@ -30,6 +32,9 @@ export async function listen(port:number,testMode:boolean) {
   const voice=new VoiceRelay()
   const lobby=new Lobby(accounts,store)
   await store.restore()
+  const meter=new LoadMeter()
+  let load=meter.sample()
+  const sampling=setInterval(()=>{load=meter.sample()},1000)
   let stopping=false
   const sockets=new WebSocketServer({noServer:true,maxPayload:16384})
   const lastPong=new WeakMap<WebSocket,number>()
@@ -63,7 +68,7 @@ export async function listen(port:number,testMode:boolean) {
     }
     try {
       if(stopping) return json(503,{ok:false})
-      if(path==='/health') return json(200,{ok:true})
+      if(path==='/health') return json(200,{ok:true,copy:process.env.COPY_NAME??hostname(),...load,tables:store.tables.size})
       if(!testMode && path.startsWith('/test/')) return json(404,{})
       if(req.method==='POST') {
         let raw=''
@@ -161,6 +166,7 @@ export async function listen(port:number,testMode:boolean) {
   return {url,drain:()=>{stopping=true},close:async()=>{
     stopping=true
     clearInterval(heartbeat)
+    clearInterval(sampling)
     await store.close()
     await db.end()
     for(const bot of bots) bot.terminate()
