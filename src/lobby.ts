@@ -37,6 +37,7 @@ export class Lobby {
       rated:seats.every((s:{userId:string|null})=>s.userId),seats,ratingChanges}
   }
   async action(id:string,action:string,body:any,p:{id:string,name:string},host:string,activate:(t:Table)=>void) {
+    if(action==='invite' && this.accounts.providers.email) await this.accounts.providers.verify(body.turnstileToken)
     const t=this.table(id)
     return t.run(async()=>{
       const seats=t.options.seats
@@ -50,7 +51,6 @@ export class Lobby {
         }
         return {seat,seatToken:t.tokens[seat]}
       }
-      if(action==='invite' && this.accounts.providers.email) await this.accounts.providers.verify(body.turnstileToken)
       if(t.options.creator!==p.id) throw new HttpError(403)
       if(t.game.phase!=='waiting') throw new HttpError(409)
       if(action==='start'){

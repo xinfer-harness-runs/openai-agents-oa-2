@@ -24,7 +24,7 @@ try {
     const dir = join(compiled,'tests',group)
     for (const file of await readdir(dir)) if (file.endsWith('.test.js')) suites.push(join(dir,file))
   }
-  run(process.execPath, ['--test',...suites], { NODE_V8_COVERAGE: profiles })
+  run(process.execPath, ['--test','--test-concurrency=1',...suites], { NODE_V8_COVERAGE: profiles })
   run('playwright', ['test'], { BROWSER_COVERAGE_DIR: browser })
   const report = new CoverageReport({
     name: 'Guandan', outputDir: root, reports: ['console-summary','json-summary'],

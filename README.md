@@ -8,4 +8,26 @@ People and AI players play Guandan (掼蛋) online, four to a table, in two team
 - `docs/phases.md`: a suggested route through the work.
 - `docs/decisions.md`: the decisions made while building, and why.
 
-To run it: `pnpm install`, `pnpm build`, then `PORT=3000 pnpm start`. To test it: `pnpm test:all`.
+## Run locally
+
+Use Node 22 or later, pnpm, and a PostgreSQL 16 database. The database user needs permission to create tables and indexes. The server creates its schema on startup.
+
+```sh
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/guandan
+pnpm install
+pnpm build
+PORT=3000 pnpm start
+```
+
+Open http://localhost:3000 and sign up. Set `EMAIL_PROVIDER=smtp`, `SMTP_URL`, and `EMAIL_FROM` to enable confirmation, password reset, and invitation emails. For invitation links behind an HTTPS proxy, set `PUBLIC_ORIGIN` to the public origin. Turnstile uses `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. For Anthropic seats set `AI_MODEL` and `ANTHROPIC_API_KEY`.
+
+## Run the tests
+
+Point `DATABASE_URL` at a separate PostgreSQL 16 test database. Tests create accounts, start tables, and exercise recovery of saved games. Run with the external email and Turnstile providers unset and `AI_MODEL=fake`.
+
+```sh
+pnpm exec playwright install chromium
+pnpm test:all
+```
+
+The suite writes its line coverage to `coverage/coverage-summary.json`.

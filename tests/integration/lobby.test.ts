@@ -86,3 +86,23 @@ test('the seventeenth invitation email creates neither an email nor an invitatio
   assert.ok(mails.at(-1).text.includes('Table host'))
   assert.deepEqual(await (await call('/api/invitations',undefined,other.token)).json(),[])
 })
+test('invitation human check follows authentication and precedes table lookup',async t=>{
+  process.env.EMAIL_PROVIDER='test'
+  process.env.TURNSTILE_SITE_KEY='site'
+  process.env.TURNSTILE_SECRET_KEY='secret'
+  t.after(()=>{delete process.env.EMAIL_PROVIDER;delete process.env.TURNSTILE_SITE_KEY;delete process.env.TURNSTILE_SECRET_KEY})
+  const original=fetch
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>String(url).includes('challenges.cloudflare.com')
+    ?Response.json({success:String(init.body).includes('response=accepted')}):original(url,init))
+  const app=await listen(0,true)
+  t.after(app.close)
+  const call=api(app.url),p={email:randomUUID()+'@example.org',password:'longpassword',displayName:'Host',turnstileToken:'accepted'}
+  await call('/api/signup',p)
+  const [mail]=await (await call('/test/emails?to='+p.email)).json()
+  await call('/api/signup/confirm',{email:p.email,code:mail.text.match(/\d{6}/)[0]})
+  const {token}=await (await call('/api/signin',p)).json()
+  const path='/api/tables/missing/invite'
+  assert.equal((await call(path,{})).status,401)
+  assert.equal((await call(path,{},token)).status,403)
+  assert.equal((await call(path,p,token)).status,404)
+})
