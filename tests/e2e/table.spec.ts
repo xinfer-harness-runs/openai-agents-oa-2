@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures.js'
 import { deck } from '../../src/rules/cards.js'
 
 test('language follows the reader through the guide and into a guest table', async ({
