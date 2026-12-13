@@ -1,0 +1,8 @@
+**
+!src/
+!src/**
+!scripts/
+!scripts/**
+!tsconfig.json
+!package.json
+!pnpm-lock.yaml

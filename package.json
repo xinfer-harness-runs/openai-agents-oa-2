@@ -1,0 +1,35 @@
+{
+  "name": "guandan-table",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/web/main.tsx --bundle --minify --sourcemap --outfile=dist/app.js && esbuild src/web/capture.ts --bundle --minify --outfile=dist/capture.js && esbuild src/server.ts --platform=node --format=esm --packages=external --bundle --outfile=dist/server.js && esbuild scripts/proxy.ts --platform=node --format=esm --bundle --outfile=dist/proxy.js",
+    "start": "node dist/server.js",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "test:all": "pnpm build && node scripts/test.mjs",
+    "start:cluster": "node scripts/cluster.mjs"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/node": "^22.20.8",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "~0.25.12",
+    "monocart-coverage-reports": "^2.13.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
